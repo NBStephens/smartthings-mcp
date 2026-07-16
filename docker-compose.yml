@@ -1,0 +1,16 @@
+services:
+  smartthings-mcp:
+    build: .
+    env_file: .env
+    # Publish ONLY to the NAS host's loopback. The Synology reverse proxy
+    # (https://192.168.1.39:8444) is the sole front door; /mcp is never on the LAN.
+    # NOTE: set BIND_HOST=0.0.0.0 in .env so the process is reachable inside the
+    # container (Docker port-forwards to the container's interface, not loopback).
+    ports:
+      - "127.0.0.1:8099:8080"
+    volumes:
+      - smartthings_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  smartthings_data:

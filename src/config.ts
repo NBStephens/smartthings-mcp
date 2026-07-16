@@ -10,9 +10,11 @@ const boolFromEnv = (value: string | undefined, defaultValue: boolean) => {
 
 const schema = z.object({
   PORT: z.coerce.number().int().positive().default(8080),
+  BIND_HOST: z.string().default("127.0.0.1"),
   PUBLIC_URL: z.string().url(),
   SMARTTHINGS_CLIENT_ID: z.string().min(1),
   SMARTTHINGS_CLIENT_SECRET: z.string().min(1),
+  MCP_AUTH_TOKEN: z.string().min(16),
   SMARTTHINGS_OAUTH_TOKEN_URL: z.string().url().default("https://api.smartthings.com/oauth/token"),
   SMARTTHINGS_OAUTH_AUTHORIZE_URL: z.string().url().default("https://api.smartthings.com/oauth/authorize"),
   SMARTTHINGS_API_BASE_URL: z.string().url().default("https://api.smartthings.com/v1"),
@@ -51,9 +53,11 @@ const env = parsed.data;
 
 export const config = {
   port: env.PORT,
+  bindHost: env.BIND_HOST,
   publicUrl: env.PUBLIC_URL.replace(/\/$/, ""),
   clientId: env.SMARTTHINGS_CLIENT_ID,
   clientSecret: env.SMARTTHINGS_CLIENT_SECRET,
+  mcpAuthToken: env.MCP_AUTH_TOKEN,
   oauthTokenUrl: env.SMARTTHINGS_OAUTH_TOKEN_URL,
   oauthAuthorizeUrl: env.SMARTTHINGS_OAUTH_AUTHORIZE_URL,
   apiBaseUrl: env.SMARTTHINGS_API_BASE_URL.replace(/\/$/, ""),

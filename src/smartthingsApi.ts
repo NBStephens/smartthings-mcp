@@ -182,7 +182,8 @@ export class SmartThingsClient {
   }
 
   private hasRequiredScope(record: TokenRecord, required: string): boolean {
-    if (!record.permissions || record.permissions.length === 0) return true;
+    // Fail closed: if we don't know the token's scopes, don't assume it has them.
+    if (!record.permissions || record.permissions.length === 0) return false;
     const [reqAction, reqResource, reqId] = required.split(":");
     return record.permissions.some((perm) => {
       const [act, res, id] = perm.split(":");

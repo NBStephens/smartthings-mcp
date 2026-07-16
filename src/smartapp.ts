@@ -22,10 +22,17 @@ function parseSignatureHeader(header: string): Record<string, string> | null {
 }
 
 async function fetchKey(keyId: string): Promise<string> {
+  // Pin the key host. keyId comes from the request's Authorization header; an
+  // absolute URL here would let a forged webhook point signature verification
+  // at an attacker-controlled key server (full bypass). Only accept a path
+  // served by SmartThings.
+  if (!keyId.startsWith("/") || keyId.startsWith("//")) {
+    throw new Error("Rejected SmartThings key id: must be a smartthings.com path");
+  }
   const cached = keyCache.get(keyId);
   if (cached && cached.expiresAt > Date.now()) return cached.key;
 
-  const url = keyId.startsWith("http") ? keyId : `https://key.smartthings.com${keyId}`;
+  const url = `https://key.smartthings.com${keyId}`;
   const res = await fetch(url, { headers: { Accept: "application/x-pem-file" } });
   if (!res.ok) throw new Error(`Failed to fetch SmartThings key: ${res.status}`);
   const key = await res.text();

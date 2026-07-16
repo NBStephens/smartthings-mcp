@@ -133,6 +133,17 @@ function isOriginAllowed(originHeader?: string): boolean {
   }
 }
 
+// Bearer-token auth for the control endpoints. Host/Origin checks are
+// DNS-rebinding defense, NOT authentication — this is the real gate.
+function isAuthorized(req: express.Request): boolean {
+  const header = req.headers["authorization"];
+  const value = Array.isArray(header) ? header[0] : header;
+  if (!value || !value.startsWith("Bearer ")) return false;
+  const provided = Buffer.from(value.slice("Bearer ".length));
+  const expected = Buffer.from(config.mcpAuthToken);
+  return provided.length === expected.length && crypto.timingSafeEqual(provided, expected);
+}
+
 function getSessionIdFromHeaders(headers: express.Request["headers"]): string | undefined {
   const raw = headers["mcp-session-id"];
   if (Array.isArray(raw)) {
@@ -281,6 +292,9 @@ app.get(config.oauthRedirectPath, async (req, res) => {
 
   const handleMcpEndpoint = createStreamableEndpointHandler(mcpServer as unknown as TransportConnectable, "MCP");
   app.all(config.mcpPath, async (req, res) => {
+    if (!isAuthorized(req)) {
+      return res.status(401).json({ error: "Unauthorized" });
+    }
     if (!isHostAllowed(req.headers.host)) {
       return res.status(403).json({ error: "Host not allowed" });
     }
@@ -293,6 +307,9 @@ app.get(config.oauthRedirectPath, async (req, res) => {
   if (gateway) {
     const handleGatewayEndpoint = createStreamableEndpointHandler(gateway.server, "Gateway");
     app.all(config.gatewayPath, async (req, res) => {
+      if (!isAuthorized(req)) {
+        return res.status(401).json({ error: "Unauthorized" });
+      }
       if (!isHostAllowed(req.headers.host)) {
         return res.status(403).json({ error: "Host not allowed" });
       }
@@ -303,8 +320,8 @@ app.get(config.oauthRedirectPath, async (req, res) => {
     });
   }
 
-  app.listen(config.port, () => {
-    logger.info({ port: config.port }, "SmartThings MCP server listening");
+  app.listen(config.port, config.bindHost, () => {
+    logger.info({ port: config.port, host: config.bindHost }, "SmartThings MCP server listening");
     if (gateway) {
       gateway.reload(true).catch((err) => {
         logger.warn({ err }, "Initial gateway upstream sync failed");
