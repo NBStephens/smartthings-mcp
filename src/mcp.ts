@@ -59,7 +59,15 @@ export async function createMcpServer(client: SmartThingsClient) {
 
   server.tool("list_devices", listDevicesSchema, async (input, _extra) => {
     const data = await client.listDevices(input.locationId, input.installedAppId);
-    return toText(compactList(data, compactDevice));
+    let items: any[] = Array.isArray(data?.items) ? data.items : [];
+    if (input.capability) {
+      items = items.filter((d) => capIds(d).includes(input.capability as string));
+    }
+    if (input.nameContains) {
+      const q = input.nameContains.toLowerCase();
+      items = items.filter((d) => String(d?.label ?? d?.name ?? "").toLowerCase().includes(q));
+    }
+    return toText({ count: items.length, items: items.map(compactDevice) });
   });
 
   server.tool("list_devices_with_room_temperatures", roomTemperatureMapSchema, async (input, _extra) => {

@@ -29,7 +29,9 @@ export const installedAppIdSchema = uuid().optional();
 
 export const listDevicesSchema = {
   locationId: uuid().optional(),
-  installedAppId: installedAppIdSchema
+  installedAppId: installedAppIdSchema,
+  capability: z.string().min(1).max(128).optional(),
+  nameContains: z.string().min(1).max(128).optional()
 };
 
 export const roomTemperatureMapSchema = {
