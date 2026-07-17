@@ -16,6 +16,34 @@ const toText = (data: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(data, null, 2) }]
 });
 
+// Full SmartThings device/rule objects are huge (nested capability trees) and
+// blow out an agent's context on a whole-home list. Compact list responses to
+// what an agent needs to act; full detail stays available via get_device_* .
+function capIds(d: any): string[] {
+  const caps = new Set<string>();
+  for (const c of d?.components ?? []) {
+    for (const cap of c?.capabilities ?? []) {
+      if (cap?.id) caps.add(cap.id);
+    }
+  }
+  return [...caps];
+}
+
+const compactDevice = (d: any) => ({
+  deviceId: d?.deviceId,
+  label: d?.label ?? d?.name ?? null,
+  name: d?.name ?? null,
+  roomId: d?.roomId ?? null,
+  locationId: d?.locationId ?? null,
+  type: d?.type ?? null,
+  capabilities: capIds(d)
+});
+
+function compactList(data: any, fn: (x: any) => unknown) {
+  if (!data || !Array.isArray(data.items)) return data;
+  return { count: data.items.length, items: data.items.map(fn) };
+}
+
 export async function createMcpServer(client: SmartThingsClient) {
   const server = new McpServer({
     name: "SmartThings MCP",
@@ -31,7 +59,7 @@ export async function createMcpServer(client: SmartThingsClient) {
 
   server.tool("list_devices", listDevicesSchema, async (input, _extra) => {
     const data = await client.listDevices(input.locationId, input.installedAppId);
-    return toText(data);
+    return toText(compactList(data, compactDevice));
   });
 
   server.tool("list_devices_with_room_temperatures", roomTemperatureMapSchema, async (input, _extra) => {
@@ -83,7 +111,11 @@ export async function createMcpServer(client: SmartThingsClient) {
 
   server.tool("list_scenes", empty, async (_input, _extra) => {
     const data = await client.listScenes();
-    return toText(data);
+    return toText(compactList(data, (s: any) => ({
+      sceneId: s?.sceneId ?? s?.id,
+      sceneName: s?.sceneName ?? s?.name ?? null,
+      locationId: s?.locationId ?? null
+    })));
   });
 
   server.tool("execute_scene", sceneSchema, async (input, _extra) => {
@@ -93,7 +125,11 @@ export async function createMcpServer(client: SmartThingsClient) {
 
   server.tool("list_rules", empty, async (_input, _extra) => {
     const data = await client.listRules();
-    return toText(data);
+    return toText(compactList(data, (r: any) => ({
+      ruleId: r?.id,
+      name: r?.name ?? null,
+      numActions: Array.isArray(r?.actions) ? r.actions.length : undefined
+    })));
   });
 
   server.tool("get_rule_details", ruleSchema, async (input, _extra) => {
