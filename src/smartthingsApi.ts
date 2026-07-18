@@ -693,6 +693,124 @@ export class SmartThingsClient {
     };
   }
 
+  private extractMachineState(main: any): string | null {
+    if (!main || typeof main !== "object") return null;
+    for (const [cap, body] of Object.entries(main as Record<string, any>)) {
+      if (cap.toLowerCase().includes("operatingstate")) {
+        const ms = body?.machineState?.value ?? body?.operatingState?.value;
+        if (typeof ms === "string") return ms;
+      }
+    }
+    const sw = main?.switch?.switch?.value;
+    return typeof sw === "string" ? sw : null;
+  }
+
+  // Collapse a device's full status into just the power/energy numbers an agent
+  // needs. `power` (instantaneous W) is only updated when the device pushes a
+  // report, so it goes stale — `avgWindowW` (deltaEnergy over the report window)
+  // is the honest recent draw. Both are returned so callers can judge freshness.
+  private summarizePower(device: any, status: any, nowMs: number) {
+    const main = status?.components?.main ?? {};
+    const pcr = main?.powerConsumptionReport?.powerConsumption?.value;
+    const pmW = Number(main?.powerMeter?.power?.value);
+    const emWh = Number(main?.energyMeter?.energy?.value);
+
+    let liveW: number | null = null;
+    let avgWindowW: number | null = null;
+    let energyKwh: number | null = null;
+    let windowMin: number | null = null;
+    let reportEnd: string | null = null;
+    let staleMin: number | null = null;
+
+    if (pcr && typeof pcr === "object") {
+      const power = Number(pcr.power);
+      const deltaEnergy = Number(pcr.deltaEnergy);
+      const energy = Number(pcr.energy);
+      const startMs = Date.parse(pcr.start);
+      const endMs = Date.parse(pcr.end);
+      if (Number.isFinite(power)) liveW = this.round(power, 1);
+      if (Number.isFinite(energy)) energyKwh = this.round(energy / 1000, 3);
+      if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs) {
+        windowMin = this.round((endMs - startMs) / 60_000, 0);
+        const hours = (endMs - startMs) / 3_600_000;
+        if (Number.isFinite(deltaEnergy) && hours > 0) avgWindowW = this.round(deltaEnergy / hours, 1);
+      }
+      if (Number.isFinite(endMs)) {
+        reportEnd = new Date(endMs).toISOString();
+        staleMin = this.round((nowMs - endMs) / 60_000, 0);
+      }
+    }
+
+    if (liveW === null && Number.isFinite(pmW)) liveW = this.round(pmW, 1);
+    if (energyKwh === null && Number.isFinite(emWh)) energyKwh = this.round(emWh / 1000, 3);
+
+    return {
+      deviceId: String(device?.deviceId ?? ""),
+      label: device?.label ?? device?.name ?? null,
+      roomId: typeof device?.roomId === "string" ? device.roomId : null,
+      state: this.extractMachineState(main),
+      liveW,
+      avgWindowW,
+      windowMin,
+      energyKwh,
+      reportEnd,
+      staleMin
+    };
+  }
+
+  async getPowerConsumption(locationId?: string, installedAppId?: string, refresh = false) {
+    const startedAt = Date.now();
+    const deviceResponse = await this.listDevices(locationId, installedAppId);
+    const devices: any[] = Array.isArray(deviceResponse?.items) ? deviceResponse.items : [];
+    const metered = devices.filter((d) =>
+      this.deviceHasCapability(d, "powerConsumptionReport") ||
+      this.deviceHasCapability(d, "powerMeter") ||
+      this.deviceHasCapability(d, "energyMeter"));
+
+    if (refresh) {
+      await this.mapWithConcurrency(metered, config.roomTempStatusConcurrency, async (d) => {
+        if (!this.deviceHasCapability(d, "refresh")) return;
+        try {
+          await this.sendDeviceCommand(
+            String(d?.deviceId ?? ""),
+            [{ component: "main", capability: "refresh", command: "refresh" }],
+            installedAppId
+          );
+        } catch (err) {
+          logger.warn({ err, deviceId: d?.deviceId }, "refresh before power read failed");
+        }
+      });
+      await this.sleep(2000);
+    }
+
+    const nowMs = Date.now();
+    const items = await this.mapWithConcurrency(metered, config.roomTempStatusConcurrency, async (d) => {
+      const deviceId = String(d?.deviceId ?? "");
+      try {
+        const status = await this.getDeviceStatus(deviceId, installedAppId);
+        return this.summarizePower(d, status, nowMs);
+      } catch (err) {
+        logger.warn({ err, deviceId }, "Failed to read device status for power summary");
+        return { deviceId, label: d?.label ?? d?.name ?? null, error: (err as Error)?.message ?? "read failed" };
+      }
+    });
+
+    const totalLiveW = items.reduce((s: number, i: any) => s + (typeof i.liveW === "number" ? i.liveW : 0), 0);
+    const activeNow = items.filter((i: any) => typeof i.liveW === "number" && i.liveW > 0).length;
+
+    return {
+      generatedAt: new Date().toISOString(),
+      summary: {
+        meteredDevices: metered.length,
+        activeNow,
+        totalLiveW: this.round(totalLiveW, 1),
+        refreshed: refresh,
+        durationMs: Date.now() - startedAt
+      },
+      devices: items
+    };
+  }
+
   async sendDeviceCommand(deviceId: string, commands: any[], installedAppId?: string) {
     return this.request("POST", `/devices/${deviceId}/commands`, { commands }, installedAppId, [
       `x:devices:${deviceId}`,

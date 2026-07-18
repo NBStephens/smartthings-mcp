@@ -4,6 +4,7 @@ import {
   deviceIdSchema,
   deviceStatusesSchema,
   listDevicesSchema,
+  powerConsumptionSchema,
   roomTemperatureMapSchema,
   ruleSchema,
   sceneSchema,
@@ -68,6 +69,11 @@ export async function createMcpServer(client: SmartThingsClient) {
       items = items.filter((d) => String(d?.label ?? d?.name ?? "").toLowerCase().includes(q));
     }
     return toText({ count: items.length, items: items.map(compactDevice) });
+  });
+
+  server.tool("get_power_consumption", powerConsumptionSchema, async (input, _extra) => {
+    const data = await client.getPowerConsumption(input.locationId, input.installedAppId, input.refresh ?? false);
+    return toText(data);
   });
 
   server.tool("list_devices_with_room_temperatures", roomTemperatureMapSchema, async (input, _extra) => {

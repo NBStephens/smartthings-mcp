@@ -34,6 +34,12 @@ export const listDevicesSchema = {
   nameContains: z.string().min(1).max(128).optional()
 };
 
+export const powerConsumptionSchema = {
+  locationId: uuid().optional(),
+  installedAppId: installedAppIdSchema,
+  refresh: z.boolean().optional()
+};
+
 export const roomTemperatureMapSchema = {
   locationId: uuid().optional(),
   installedAppId: installedAppIdSchema,
