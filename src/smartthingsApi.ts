@@ -811,6 +811,62 @@ export class SmartThingsClient {
     };
   }
 
+  private extractCookingState(device: any, status: any) {
+    const comps = status?.components ?? {};
+    const ordered = [comps.main, ...Object.entries(comps)
+      .filter(([k]) => k !== "main").map(([, v]) => v)].filter(Boolean);
+    const pick = (cap: string, attr: string) => {
+      for (const c of ordered) {
+        const v = (c as any)?.[cap]?.[attr]?.value;
+        if (v !== undefined && v !== null) return v;
+      }
+      return null;
+    };
+    return {
+      deviceId: String(device?.deviceId ?? ""),
+      label: device?.label ?? device?.name ?? null,
+      roomId: typeof device?.roomId === "string" ? device.roomId : null,
+      metered: this.deviceHasCapability(device, "powerConsumptionReport"),
+      ovenState: pick("ovenOperatingState", "machineState") ?? pick("samsungce.ovenOperatingState", "operatingState"),
+      ovenMode: pick("ovenMode", "ovenMode"),
+      ovenSetpoint: pick("ovenSetpoint", "ovenSetpoint"),
+      ovenTemp: pick("temperatureMeasurement", "temperature"),
+      tempUnit: (() => {
+        for (const c of ordered) {
+          const u = (c as any)?.temperatureMeasurement?.temperature?.unit;
+          if (u) return u;
+        }
+        return null;
+      })(),
+      cooktopState: pick("custom.cooktopOperatingState", "cooktopOperatingState"),
+      door: pick("samsungce.doorState", "doorState"),
+      probeStatus: pick("samsungce.meatProbe", "status"),
+      probeTemp: pick("samsungce.meatProbe", "temperature"),
+      probeSetpoint: pick("samsungce.meatProbe", "temperatureSetpoint"),
+      lamp: pick("samsungce.lamp", "brightnessLevel"),
+      completionTime: pick("ovenOperatingState", "completionTime"),
+    };
+  }
+
+  async getCookingState(locationId?: string, installedAppId?: string) {
+    const resp = await this.listDevices(locationId, installedAppId);
+    const devices: any[] = Array.isArray(resp?.items) ? resp.items : [];
+    const cooking = devices.filter((d) =>
+      this.deviceHasCapability(d, "ovenOperatingState") ||
+      this.deviceHasCapability(d, "custom.cooktopOperatingState"));
+    const items = await this.mapWithConcurrency(cooking, config.roomTempStatusConcurrency, async (d) => {
+      const deviceId = String(d?.deviceId ?? "");
+      try {
+        const status = await this.getDeviceStatus(deviceId, installedAppId);
+        return this.extractCookingState(d, status);
+      } catch (err) {
+        logger.warn({ err, deviceId }, "Failed to read cooking state");
+        return { deviceId, label: d?.label ?? d?.name ?? null, error: (err as Error)?.message ?? "read failed" };
+      }
+    });
+    return { generatedAt: new Date().toISOString(), count: items.length, devices: items };
+  }
+
   async sendDeviceCommand(deviceId: string, commands: any[], installedAppId?: string) {
     return this.request("POST", `/devices/${deviceId}/commands`, { commands }, installedAppId, [
       `x:devices:${deviceId}`,

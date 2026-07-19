@@ -3,6 +3,7 @@ import { SmartThingsClient } from "./smartthingsApi.js";
 import {
   deviceIdSchema,
   deviceStatusesSchema,
+  cookingStateSchema,
   listDevicesSchema,
   powerConsumptionSchema,
   roomTemperatureMapSchema,
@@ -73,6 +74,11 @@ export async function createMcpServer(client: SmartThingsClient) {
 
   server.tool("get_power_consumption", powerConsumptionSchema, async (input, _extra) => {
     const data = await client.getPowerConsumption(input.locationId, input.installedAppId, input.refresh ?? false);
+    return toText(data);
+  });
+
+  server.tool("get_cooking_state", cookingStateSchema, async (input, _extra) => {
+    const data = await client.getCookingState(input.locationId, input.installedAppId);
     return toText(data);
   });
 

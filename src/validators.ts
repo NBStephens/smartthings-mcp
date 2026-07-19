@@ -40,6 +40,11 @@ export const powerConsumptionSchema = {
   refresh: z.boolean().optional()
 };
 
+export const cookingStateSchema = {
+  locationId: uuid().optional(),
+  installedAppId: installedAppIdSchema
+};
+
 export const roomTemperatureMapSchema = {
   locationId: uuid().optional(),
   installedAppId: installedAppIdSchema,
