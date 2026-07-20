@@ -867,6 +867,63 @@ export class SmartThingsClient {
     return { generatedAt: new Date().toISOString(), count: items.length, devices: items };
   }
 
+  async getDeviceHistory(
+    deviceId: string,
+    opts: { locationId?: string; after?: number; limit?: number; capability?: string } = {},
+    installedAppId?: string
+  ) {
+    // The history endpoint needs a locationId; the OAuth record often lacks one,
+    // so resolve from the device, then fall back to the first location.
+    let loc = opts.locationId;
+    if (!loc) {
+      try {
+        const det = await this.getDeviceDetails(deviceId, installedAppId);
+        loc = typeof det?.locationId === "string" ? det.locationId : undefined;
+      } catch (err) {
+        logger.warn({ err, deviceId }, "history: device details lookup failed");
+      }
+    }
+    if (!loc) {
+      const locs = await this.listLocations(installedAppId);
+      loc = Array.isArray(locs?.items) && locs.items[0]?.locationId ? locs.items[0].locationId : undefined;
+    }
+    if (!loc) throw new Error("Could not resolve a locationId for device history");
+
+    const pageLimit = Math.min(Math.max(opts.limit ?? 200, 1), 500);
+    const events: any[] = [];
+    let href: string | undefined =
+      `/history/devices?locationId=${encodeURIComponent(loc)}&deviceId=${encodeURIComponent(deviceId)}&limit=${pageLimit}`;
+    const MAX_PAGES = 25;
+    let pages = 0;
+    let done = false;
+
+    while (href && pages < MAX_PAGES && !done) {
+      const page = await this.request("GET", href, undefined, installedAppId, [`r:devices:${deviceId}`, "r:devices:*"]);
+      const items: any[] = Array.isArray(page?.items) ? page.items : [];
+      for (const e of items) {
+        // `time` may be epoch ms or an ISO string — normalize to epoch ms.
+        const t = typeof e.time === "number" ? e.time : Date.parse(e.time);
+        // history is newest-first; once we cross `after`, everything else is older
+        if (typeof opts.after === "number" && Number.isFinite(t) && t < opts.after) {
+          done = true;
+          break;
+        }
+        if (opts.capability && e.capability !== opts.capability) continue;
+        events.push({
+          time: Number.isFinite(t) ? t : e.time,
+          component: e.component,
+          capability: e.capability,
+          attribute: e.attribute,
+          value: e.value,
+          unit: e.unit
+        });
+      }
+      href = page?._links?.next?.href;
+      pages += 1;
+    }
+    return { deviceId, locationId: loc, count: events.length, events };
+  }
+
   async sendDeviceCommand(deviceId: string, commands: any[], installedAppId?: string) {
     return this.request("POST", `/devices/${deviceId}/commands`, { commands }, installedAppId, [
       `x:devices:${deviceId}`,

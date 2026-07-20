@@ -4,6 +4,7 @@ import {
   deviceIdSchema,
   deviceStatusesSchema,
   cookingStateSchema,
+  deviceHistorySchema,
   listDevicesSchema,
   powerConsumptionSchema,
   roomTemperatureMapSchema,
@@ -79,6 +80,15 @@ export async function createMcpServer(client: SmartThingsClient) {
 
   server.tool("get_cooking_state", cookingStateSchema, async (input, _extra) => {
     const data = await client.getCookingState(input.locationId, input.installedAppId);
+    return toText(data);
+  });
+
+  server.tool("get_device_history", deviceHistorySchema, async (input, _extra) => {
+    const data = await client.getDeviceHistory(
+      input.deviceId,
+      { locationId: input.locationId, after: input.after, limit: input.limit, capability: input.capability },
+      input.installedAppId
+    );
     return toText(data);
   });
 

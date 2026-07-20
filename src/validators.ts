@@ -40,6 +40,15 @@ export const powerConsumptionSchema = {
   refresh: z.boolean().optional()
 };
 
+export const deviceHistorySchema = {
+  deviceId: uuid(),
+  locationId: uuid().optional(),
+  after: z.number().int().nonnegative().optional(),
+  limit: z.number().int().min(1).max(500).optional(),
+  capability: z.string().min(1).max(128).optional(),
+  installedAppId: installedAppIdSchema
+};
+
 export const cookingStateSchema = {
   locationId: uuid().optional(),
   installedAppId: installedAppIdSchema
