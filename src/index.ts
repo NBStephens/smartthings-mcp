@@ -156,18 +156,49 @@ type TransportConnectable = {
   connect: (transport: StreamableHTTPServerTransport) => Promise<void>;
 };
 
-function createStreamableEndpointHandler(server: TransportConnectable, label: string) {
-  const transports = new Map<string, StreamableHTTPServerTransport>();
-  let activeTransport: StreamableHTTPServerTransport | null = null;
+const SESSION_IDLE_MS = 30 * 60 * 1000;
+
+type StreamableHandlerOptions = {
+  // The gateway shares one stateful Server, which can only serve one transport at a time.
+  exclusive?: boolean;
+};
+
+// One McpServer + transport per client session, so a new client (e.g. the appliance
+// sampler's per-call handshake) never invalidates another client's session.
+function createStreamableEndpointHandler(
+  makeServer: () => Promise<TransportConnectable>,
+  label: string,
+  opts: StreamableHandlerOptions = {}
+) {
+  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; lastSeen: number }>();
+
+  setInterval(() => {
+    const cutoff = Date.now() - SESSION_IDLE_MS;
+    for (const [sid, entry] of sessions) {
+      if (entry.lastSeen < cutoff) {
+        sessions.delete(sid);
+        entry.transport.close().catch((err) => logger.warn({ err, label }, "Failed closing idle session"));
+      }
+    }
+  }, 60_000).unref();
 
   return async (req: express.Request, res: express.Response) => {
     const sessionId = getSessionIdFromHeaders(req.headers);
-    let transport = sessionId ? transports.get(sessionId) : undefined;
+    const entry = sessionId ? sessions.get(sessionId) : undefined;
+    let transport = entry?.transport;
     const isInitRequest = req.method === "POST" && isInitializeRequest(req.body);
 
     try {
       if (!transport) {
-        if (sessionId || !isInitRequest) {
+        // Unknown/expired session id: 404 tells spec-compliant clients to re-initialize.
+        if (sessionId) {
+          return res.status(404).json({
+            jsonrpc: "2.0",
+            error: { code: -32001, message: "Session not found" },
+            id: null
+          });
+        }
+        if (!isInitRequest) {
           return res.status(400).json({
             jsonrpc: "2.0",
             error: {
@@ -178,38 +209,38 @@ function createStreamableEndpointHandler(server: TransportConnectable, label: st
           });
         }
 
-        if (activeTransport) {
-          try {
-            await activeTransport.close();
-          } catch (err) {
-            logger.warn({ err, label }, "Failed closing previous transport session");
-          } finally {
-            activeTransport = null;
-            transports.clear();
+        if (opts.exclusive) {
+          const previous = [...sessions.values()];
+          sessions.clear();
+          for (const prev of previous) {
+            try {
+              await prev.transport.close();
+            } catch (err) {
+              logger.warn({ err, label }, "Failed closing previous transport session");
+            }
           }
         }
 
         let initializedSessionId: string | undefined;
-        transport = new StreamableHTTPServerTransport({
+        const created = new StreamableHTTPServerTransport({
           sessionIdGenerator: () => crypto.randomUUID(),
           onsessioninitialized: (sid) => {
             initializedSessionId = sid;
-            transports.set(sid, transport!);
+            sessions.set(sid, { transport: created, lastSeen: Date.now() });
           }
         });
+        transport = created;
 
-        transport.onclose = () => {
-          if (activeTransport === transport) {
-            activeTransport = null;
-          }
-          const sid = transport?.sessionId ?? initializedSessionId;
+        created.onclose = () => {
+          const sid = created.sessionId ?? initializedSessionId;
           if (sid) {
-            transports.delete(sid);
+            sessions.delete(sid);
           }
         };
 
-        await server.connect(transport);
-        activeTransport = transport;
+        await (await makeServer()).connect(created);
+      } else if (entry) {
+        entry.lastSeen = Date.now();
       }
 
       if (req.method === "GET" || req.method === "DELETE") {
@@ -276,7 +307,6 @@ app.get(config.oauthRedirectPath, async (req, res) => {
     process.exit(1);
   }
 
-  const { server: mcpServer } = await createMcpServer(client);
   let gateway: Awaited<ReturnType<typeof createGateway>> | null = null;
   if (config.gatewayEnabled) {
     try {
@@ -290,7 +320,10 @@ app.get(config.oauthRedirectPath, async (req, res) => {
     gatewayStatus = gateway.status;
   }
 
-  const handleMcpEndpoint = createStreamableEndpointHandler(mcpServer as unknown as TransportConnectable, "MCP");
+  const handleMcpEndpoint = createStreamableEndpointHandler(
+    async () => (await createMcpServer(client)).server as unknown as TransportConnectable,
+    "MCP"
+  );
   app.all(config.mcpPath, async (req, res) => {
     if (!isAuthorized(req)) {
       return res.status(401).json({ error: "Unauthorized" });
@@ -305,7 +338,7 @@ app.get(config.oauthRedirectPath, async (req, res) => {
   });
 
   if (gateway) {
-    const handleGatewayEndpoint = createStreamableEndpointHandler(gateway.server, "Gateway");
+    const handleGatewayEndpoint = createStreamableEndpointHandler(async () => gateway!.server, "Gateway", { exclusive: true });
     app.all(config.gatewayPath, async (req, res) => {
       if (!isAuthorized(req)) {
         return res.status(401).json({ error: "Unauthorized" });
