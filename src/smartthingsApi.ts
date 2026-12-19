@@ -106,6 +106,10 @@ type CommandVerificationResult = {
 
 export class SmartThingsClient {
   private readonly roomTempCache = new Map<string, { expiresAt: number; data: RoomTemperaturePayload }>();
+  // The device list changes only when devices are added, removed or renamed, but every
+  // power/cooking/status read starts from it, and SmartThings bills each page against a
+  // monthly API quota. Errors are not cached.
+  private readonly deviceListCache = new Map<string, { expiresAt: number; data: any }>();
 
   constructor(private readonly store: TokenStore) {}
 
@@ -485,8 +489,17 @@ export class SmartThingsClient {
   }
 
   async listDevices(locationId?: string, installedAppId?: string) {
+    const cacheKey = `${installedAppId ?? "default"}:${locationId ?? "*"}`;
+    const cached = this.deviceListCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
     const query = locationId ? `?locationId=${encodeURIComponent(locationId)}` : "";
-    return this.requestAllPages(`/devices${query}`, installedAppId, ["r:devices:*"]);
+    const data = await this.requestAllPages(`/devices${query}`, installedAppId, ["r:devices:*"]);
+    if (config.deviceListCacheTtlSec > 0) {
+      this.deviceListCache.set(cacheKey, { expiresAt: Date.now() + config.deviceListCacheTtlSec * 1000, data });
+    }
+    return data;
   }
 
   async listRooms(locationId: string, installedAppId?: string) {

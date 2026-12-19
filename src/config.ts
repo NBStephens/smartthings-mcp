@@ -39,7 +39,8 @@ const schema = z.object({
   UPSTREAMS_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(15000),
   SMARTTHINGS_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(15000),
   ROOM_TEMP_CACHE_TTL_SEC: z.coerce.number().int().min(0).default(20),
-  ROOM_TEMP_STATUS_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(8)
+  ROOM_TEMP_STATUS_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(8),
+  DEVICE_LIST_CACHE_TTL_SEC: z.coerce.number().int().min(0).default(3600)
 });
 
 const parsed = schema.safeParse(process.env);
@@ -84,5 +85,6 @@ export const config = {
   upstreamsRequestTimeoutMs: env.UPSTREAMS_REQUEST_TIMEOUT_MS,
   smartThingsRequestTimeoutMs: env.SMARTTHINGS_REQUEST_TIMEOUT_MS,
   roomTempCacheTtlSec: env.ROOM_TEMP_CACHE_TTL_SEC,
-  roomTempStatusConcurrency: env.ROOM_TEMP_STATUS_CONCURRENCY
+  roomTempStatusConcurrency: env.ROOM_TEMP_STATUS_CONCURRENCY,
+  deviceListCacheTtlSec: env.DEVICE_LIST_CACHE_TTL_SEC
 };
